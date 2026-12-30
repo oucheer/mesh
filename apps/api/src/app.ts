@@ -3,6 +3,7 @@ import websocket from "@fastify/websocket";
 import { AppError } from "./errors.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerFriendRoutes } from "./routes/friends.js";
+import { registerConversationRoutes } from "./routes/conversations.js";
 import { loadAuthUser } from "./auth/session.js";
 import { db } from "./db.js";
 
@@ -44,6 +45,7 @@ export async function buildApp() {
 
   registerAuthRoutes(app);
   registerFriendRoutes(app);
+  registerConversationRoutes(app);
 
   app.addHook("onClose", async () => {
     await db.$disconnect();

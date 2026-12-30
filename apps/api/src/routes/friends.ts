@@ -19,7 +19,7 @@ type UserRow = {
   profileVisibility: string;
 };
 
-function toProfile(user: UserRow, viewerId: string) {
+export function toProfile(user: UserRow, viewerId: string) {
   const presenceVisibility = user.presenceVisibility as PresenceVisibility;
   const showPresence =
     presenceVisibility === "everyone" ||
