@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import { AppError } from "./errors.js";
 import { registerAuthRoutes } from "./routes/auth.js";
+import { registerFriendRoutes } from "./routes/friends.js";
 import { loadAuthUser } from "./auth/session.js";
 import { db } from "./db.js";
 
@@ -42,6 +43,7 @@ export async function buildApp() {
   app.get("/v1/health", async () => ({ ok: true }));
 
   registerAuthRoutes(app);
+  registerFriendRoutes(app);
 
   app.addHook("onClose", async () => {
     await db.$disconnect();
