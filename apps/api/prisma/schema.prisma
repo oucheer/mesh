@@ -9,213 +9,232 @@ datasource db {
 
 model User {
   id                 String    @id @default(cuid())
-  handle             String    @unique
+  handle             String    @unique(map: "users_handle_key")
   nickname           String
-  avatarUrl          String?
+  avatarUrl          String?   @map("avatar_url")
   bio                String?
-  profileVisibility  String    @default("everyone")
-  presenceVisibility String    @default("friends")
+  profileVisibility  String    @default("everyone") @map("profile_visibility")
+  presenceVisibility String    @default("friends") @map("presence_visibility")
   status             String    @default("active")
-  passwordHash       String
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
-  deletedAt          DateTime?
+  passwordHash       String    @map("password_hash")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
 
-  sessions       Session[]
-  authIdentities AuthIdentity[]
-  devices        Device[]
-  agents         Agent[]
-  friendRequestsSent     FriendRequest[] @relation("FriendRequestSender")
-  friendRequestsReceived FriendRequest[] @relation("FriendRequestReceiver")
-  friendshipsAsA Friendship[] @relation("FriendshipUserA")
-  friendshipsAsB Friendship[] @relation("FriendshipUserB")
-  blocksMade     Block[]      @relation("BlockRecordBlocker")
-  blocksReceived Block[]      @relation("BlockRecordBlocked")
-  conversations  ConversationMember[]
-  messagesSent   Message[]    @relation("MessageSender")
-  messagesReceived Message[]  @relation("MessageRecipient")
-  agentGrants    AgentPermission[] @relation("PermissionGrantee")
-  auditEvents    AuditEvent[] @relation("AuditActor")
+  sessions               Session[]
+  authIdentities         AuthIdentity[]
+  devices                Device[]
+  agents                 Agent[]
+  friendRequestsSent     FriendRequest[]    @relation("FriendRequestSender")
+  friendRequestsReceived FriendRequest[]    @relation("FriendRequestReceiver")
+  friendshipsAsA         Friendship[]       @relation("FriendshipUserA")
+  friendshipsAsB         Friendship[]       @relation("FriendshipUserB")
+  blocksMade             Block[]            @relation("BlockRecordBlocker")
+  blocksReceived         Block[]            @relation("BlockRecordBlocked")
+  conversations          ConversationMember[]
+  messagesSent           Message[]          @relation("MessageSender")
+  messagesReceived       Message[]          @relation("MessageRecipient")
+  agentGrants            AgentPermission[]  @relation("PermissionGrantee")
+  auditEvents            AuditEvent[]       @relation("AuditActor")
+
+  @@map("users")
 }
 
 model Session {
   id        String    @id @default(cuid())
-  userId    String
+  userId    String    @map("user_id")
   user      User      @relation(fields: [userId], references: [id])
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime  @default(now())
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
 
-  @@index([userId])
+  @@index([userId], map: "sessions_user_id_idx")
+  @@map("sessions")
 }
 
 model AuthIdentity {
   id              String   @id @default(cuid())
-  userId          String
+  userId          String   @map("user_id")
   user            User     @relation(fields: [userId], references: [id])
   provider        String
-  providerSubject String
-  displayName     String?
-  linkedAt        DateTime @default(now())
+  providerSubject String   @map("provider_subject")
+  displayName     String?  @map("display_name")
+  linkedAt        DateTime @default(now()) @map("linked_at")
 
-  @@unique([provider, providerSubject])
+  @@unique([provider, providerSubject], map: "auth_identities_provider_provider_subject_key")
+  @@map("auth_identities")
 }
 
 model Device {
   id         String    @id @default(cuid())
-  userId     String
+  userId     String    @map("user_id")
   user       User      @relation(fields: [userId], references: [id])
   name       String
   platform   String    @default("unknown")
   status     String    @default("active")
-  tokenHash  String    @unique
-  lastSeenAt DateTime?
-  pairedAt   DateTime  @default(now())
-  revokedAt  DateTime?
+  tokenHash  String    @unique(map: "devices_token_hash_key") @map("token_hash")
+  lastSeenAt DateTime? @map("last_seen_at")
+  pairedAt   DateTime  @default(now()) @map("paired_at")
+  revokedAt  DateTime? @map("revoked_at")
 
   agents Agent[]
+
+  @@map("devices")
 }
 
 model PairingCode {
   id         String    @id @default(cuid())
-  userId     String
-  codeHash   String    @unique
-  deviceName String
+  userId     String    @map("user_id")
+  codeHash   String    @unique(map: "pairing_codes_code_hash_key") @map("code_hash")
+  deviceName String    @map("device_name")
   platform   String    @default("unknown")
-  expiresAt  DateTime
-  usedAt     DateTime?
-  createdAt  DateTime  @default(now())
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@map("pairing_codes")
 }
 
 model Agent {
-  id               String    @id @default(cuid())
-  userId           String
-  user             User      @relation(fields: [userId], references: [id])
-  deviceId         String?
-  device           Device?   @relation(fields: [deviceId], references: [id])
-  provider         String
-  displayName      String
-  runtimeMode      String    @default("local")
-  capabilities     String    @default("[\"text\"]")
-  visibility       String    @default("private")
-  isDefaultReceiver Boolean  @default(false)
-  status           String    @default("offline")
-  lastSeenAt       DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  userId            String    @map("user_id")
+  user              User      @relation(fields: [userId], references: [id])
+  deviceId          String?   @map("device_id")
+  device            Device?   @relation(fields: [deviceId], references: [id])
+  provider          String
+  displayName       String    @map("display_name")
+  runtimeMode       String    @default("local") @map("runtime_mode")
+  capabilities      String    @default("[\"text\"]")
+  visibility        String    @default("private")
+  isDefaultReceiver Boolean   @default(false) @map("is_default_receiver")
+  status            String    @default("offline")
+  lastSeenAt        DateTime? @map("last_seen_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   permissions AgentPermission[]
   messages    Message[]
+
+  @@map("agents")
 }
 
 model AgentPermission {
-  id             String    @id @default(cuid())
-  agentId        String
-  agent          Agent     @relation(fields: [agentId], references: [id])
-  granteeUserId  String
-  grantee        User      @relation("PermissionGrantee", fields: [granteeUserId], references: [id])
-  allowedTypes   String    @default("[\"text\"]")
-  createdAt      DateTime  @default(now())
-  revokedAt      DateTime?
+  id            String    @id @default(cuid())
+  agentId       String    @map("agent_id")
+  agent         Agent     @relation(fields: [agentId], references: [id])
+  granteeUserId String    @map("grantee_user_id")
+  grantee       User      @relation("PermissionGrantee", fields: [granteeUserId], references: [id])
+  allowedTypes  String    @default("[\"text\"]") @map("allowed_types")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  revokedAt     DateTime? @map("revoked_at")
 
-  @@unique([agentId, granteeUserId])
-  @@index([granteeUserId])
+  @@unique([agentId, granteeUserId], map: "agent_permissions_agent_id_grantee_user_id_key")
+  @@index([granteeUserId], map: "agent_permissions_grantee_user_id_idx")
+  @@map("agent_permissions")
 }
 
 model FriendRequest {
   id          String    @id @default(cuid())
-  senderId    String
+  senderId    String    @map("sender_id")
   sender      User      @relation("FriendRequestSender", fields: [senderId], references: [id])
-  receiverId  String
+  receiverId  String    @map("receiver_id")
   receiver    User      @relation("FriendRequestReceiver", fields: [receiverId], references: [id])
   note        String?
   status      String    @default("pending")
-  createdAt   DateTime  @default(now())
-  respondedAt DateTime?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  respondedAt DateTime? @map("responded_at")
 
-  @@index([receiverId, status])
-  @@index([senderId, status])
+  @@index([receiverId, status], map: "friend_requests_receiver_id_status_idx")
+  @@index([senderId, status], map: "friend_requests_sender_id_status_idx")
+  @@map("friend_requests")
 }
 
 model Friendship {
   id        String   @id @default(cuid())
-  userAId   String
+  userAId   String   @map("user_a_id")
   userA     User     @relation("FriendshipUserA", fields: [userAId], references: [id])
-  userBId   String
+  userBId   String   @map("user_b_id")
   userB     User     @relation("FriendshipUserB", fields: [userBId], references: [id])
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([userAId, userBId])
-  @@index([userAId])
-  @@index([userBId])
+  @@unique([userAId, userBId], map: "friendships_user_a_id_user_b_id_key")
+  @@index([userAId], map: "friendships_user_a_id_idx")
+  @@index([userBId], map: "friendships_user_b_id_idx")
+  @@map("friendships")
 }
 
 model Block {
   id        String   @id @default(cuid())
-  blockerId String
+  blockerId String   @map("blocker_id")
   blocker   User     @relation("BlockRecordBlocker", fields: [blockerId], references: [id])
-  blockedId String
+  blockedId String   @map("blocked_id")
   blocked   User     @relation("BlockRecordBlocked", fields: [blockedId], references: [id])
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([blockerId, blockedId])
+  @@unique([blockerId, blockedId], map: "blocks_blocker_id_blocked_id_key")
+  @@map("blocks")
 }
 
 model Conversation {
-  id            String   @id @default(cuid())
-  type          String   @default("direct")
-  createdAt     DateTime @default(now())
-  lastMessageAt DateTime?
+  id            String    @id @default(cuid())
+  type          String    @default("direct")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  lastMessageAt DateTime? @map("last_message_at")
 
   members  ConversationMember[]
   messages Message[]
+
+  @@map("conversations")
 }
 
 model ConversationMember {
-  id               String @id @default(cuid())
-  conversationId   String
+  id               String       @id @default(cuid())
+  conversationId   String       @map("conversation_id")
   conversation     Conversation @relation(fields: [conversationId], references: [id])
-  userId           String
-  user             User   @relation(fields: [userId], references: [id])
-  lastReadSequence Int    @default(0)
+  userId           String       @map("user_id")
+  user             User         @relation(fields: [userId], references: [id])
+  lastReadSequence Int          @default(0) @map("last_read_sequence")
 
-  @@unique([conversationId, userId])
-  @@index([userId])
+  @@unique([conversationId, userId], map: "conversation_members_conversation_id_user_id_key")
+  @@index([userId], map: "conversation_members_user_id_idx")
+  @@map("conversation_members")
 }
 
 model Message {
-  id               String    @id @default(cuid())
-  conversationId   String
-  conversation     Conversation @relation(fields: [conversationId], references: [id])
-  sequence         Int
-  senderUserId     String
-  sender           User      @relation("MessageSender", fields: [senderUserId], references: [id])
-  recipientUserId  String?
-  recipient        User?     @relation("MessageRecipient", fields: [recipientUserId], references: [id])
-  targetAgentId    String?
-  targetAgent      Agent?    @relation(fields: [targetAgentId], references: [id])
-  type             String
-  body             String
-  clientMessageId  String?
-  deliveryState    String    @default("accepted")
-  correlationId    String?
-  createdAt        DateTime  @default(now())
+  id              String       @id @default(cuid())
+  conversationId  String       @map("conversation_id")
+  conversation    Conversation @relation(fields: [conversationId], references: [id])
+  sequence        Int
+  senderUserId    String       @map("sender_user_id")
+  sender          User         @relation("MessageSender", fields: [senderUserId], references: [id])
+  recipientUserId String?      @map("recipient_user_id")
+  recipient       User?        @relation("MessageRecipient", fields: [recipientUserId], references: [id])
+  targetAgentId   String?      @map("target_agent_id")
+  targetAgent     Agent?       @relation(fields: [targetAgentId], references: [id])
+  type            String
+  body            String
+  clientMessageId String?      @map("client_message_id")
+  deliveryState   String       @default("accepted") @map("delivery_state")
+  correlationId   String?      @map("correlation_id")
+  createdAt       DateTime     @default(now()) @map("created_at")
 
-  @@unique([conversationId, senderUserId, clientMessageId])
-  @@index([conversationId, sequence])
+  @@unique([conversationId, senderUserId, clientMessageId], map: "messages_conversation_id_sender_user_id_client_message_id_key")
+  @@index([conversationId, sequence], map: "messages_conversation_id_sequence_idx")
+  @@map("messages")
 }
 
 model AuditEvent {
-  id            String   @id @default(cuid())
-  actorUserId   String?
-  actor         User?    @relation("AuditActor", fields: [actorUserId], references: [id])
-  subjectUserId String?
+  id            String    @id @default(cuid())
+  actorUserId   String?   @map("actor_user_id")
+  actor         User?     @relation("AuditActor", fields: [actorUserId], references: [id])
+  subjectUserId String?   @map("subject_user_id")
   action        String
-  resourceType  String?
-  resourceId    String?
+  resourceType  String?   @map("resource_type")
+  resourceId    String?   @map("resource_id")
   decision      String?
   detail        String?
-  createdAt     DateTime @default(now())
+  createdAt     DateTime  @default(now()) @map("created_at")
 
-  @@index([createdAt])
+  @@index([createdAt], map: "audit_events_created_at_idx")
+  @@map("audit_events")
 }
