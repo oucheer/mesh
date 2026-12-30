@@ -18,6 +18,11 @@ export const ERROR_CODES = {
   CONVERSATION_NOT_FOUND: "CONVERSATION_NOT_FOUND",
   MESSAGE_TYPE_NOT_ALLOWED: "MESSAGE_TYPE_NOT_ALLOWED",
   MESSAGE_DUPLICATE: "MESSAGE_DUPLICATE",
+  MESSAGE_EXPIRED: "MESSAGE_EXPIRED",
+  TASK_NOT_FOUND: "TASK_NOT_FOUND",
+  TASK_NOT_CANCELLABLE: "TASK_NOT_CANCELLABLE",
+  APPROVAL_REQUIRED: "APPROVAL_REQUIRED",
+  TASK_EXPIRED: "TASK_EXPIRED",
   PERMISSION_DENIED: "PERMISSION_DENIED",
   PROVIDER_NOT_AVAILABLE: "PROVIDER_NOT_AVAILABLE",
   INTERNAL_ERROR: "INTERNAL_ERROR",
@@ -27,6 +32,64 @@ export type ErrorCode = keyof typeof ERROR_CODES;
 
 export type MessageType = "text" | "agent_reply" | "system_event" | "task_request";
 
+/** 任务状态：只有人工审批通过后才允许 Gateway 执行。 */
+export type TaskStatus =
+  | "awaiting_approval"
+  | "queued"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "rejected"
+  | "cancelled"
+  | "expired";
+
+export type TaskTool = "read_files" | "shell";
+
+export interface TaskScope {
+  tools: TaskTool[];
+  allowedPaths: string[];
+  timeoutSeconds: number;
+}
+
+export interface TaskApprovalDTO {
+  id: string;
+  decision: "approved" | "denied" | null;
+  decisionNote: string | null;
+  decidedAt: string | null;
+  expiresAt: string;
+}
+
+export interface TaskDTO {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  requesterUserId: string;
+  ownerUserId: string;
+  agentId: string;
+  agentName: string;
+  status: TaskStatus;
+  goal: string;
+  scope: TaskScope;
+  approval: TaskApprovalDTO | null;
+  resultBody: string | null;
+  errorCode: string | null;
+  attemptNumber: number;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface TaskEventDTO {
+  id: string;
+  taskId: string;
+  type: string;
+  actorUserId: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
 /** 普通消息状态链；MVP 中 agent_reply 由网关直接回传入库。 */
 export type DeliveryState =
   | "accepted"
@@ -35,34 +98,42 @@ export type DeliveryState =
   | "processing"
   | "failed";
 
-export type AgentProvider = "echo" | "codex" | "claude_code" | "workbuddy";
+export type AgentProvider = string;
 
-/** Provider 当前接入状态：未完成官方 PoC 的 Provider 一律为 unavailable。 */
-export const PROVIDER_AVAILABILITY: Record<
-  AgentProvider,
-  { available: boolean; label: string; note: string }
-> = {
+export interface ProviderMetadata {
+  label: string;
+  note: string;
+}
+
+/** 常见本地 Provider 标识；自定义标识不需要官方授权即可接入。 */
+export const KNOWN_PROVIDER_METADATA: Record<string, ProviderMetadata> = {
   echo: {
-    available: true,
     label: "Echo（演示）",
     note: "仅用于本地演示与测试，不是真实 Provider。",
   },
   codex: {
-    available: false,
     label: "Codex",
-    note: "需要 OpenAI 官方应用资格与 App Server 兼容性 PoC，未配置。",
+    note: "通过本地 Gateway 使用用户显式配置的命令接入。",
   },
   claude_code: {
-    available: false,
     label: "Claude Code",
-    note: "需要 Anthropic 官方授权方式核验，未配置。",
+    note: "通过本地 Gateway 使用用户显式配置的命令接入。",
   },
   workbuddy: {
-    available: false,
     label: "WorkBuddy",
-    note: "需要开放平台应用审批与 scope 授权，未配置。",
+    note: "通过本地 Gateway 使用用户显式配置的命令接入。",
   },
 };
+
+const AGENT_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function normalizeAgentProvider(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, "_");
+}
+
+export function isValidAgentProvider(value: string): boolean {
+  return AGENT_PROVIDER_PATTERN.test(normalizeAgentProvider(value));
+}
 
 export interface UserProfile {
   id: string;
@@ -144,16 +215,21 @@ export type ClientEvent =
   | { kind: "friend.updated" }
   | { kind: "friend.request.received"; request: FriendRequestDTO }
   | { kind: "agent.updated"; agentId: string }
-  | { kind: "message.state"; messageId: string; conversationId: string; deliveryState: DeliveryState };
+  | { kind: "message.state"; messageId: string; conversationId: string; deliveryState: DeliveryState }
+  | { kind: "task.received"; task: TaskDTO }
+  | { kind: "task.updated"; taskId: string; status: TaskStatus };
 
 /** WebSocket（Gateway）协议事件 */
 export type GatewayOutboundEvent =
   | { kind: "ready"; deviceId: string; pendingMessageIds: string[] }
   | { kind: "deliver"; messageId: string; conversationId: string; agentId: string; senderHandle: string; body: string; clientMessageId: string | null }
+  | { kind: "deliver_task"; taskId: string; conversationId: string; agentId: string; goal: string; scope: TaskScope; expiresAt: string }
+  | { kind: "cancel_task"; taskId: string }
   | { kind: "revoke" };
 
 export type GatewayInboundEvent =
   | { kind: "heartbeat" }
   | { kind: "ack"; messageId: string; state: "delivered_to_gateway" | "processing" | "failed"; errorCode?: string }
   | { kind: "agent_reply"; messageId: string; conversationId: string; agentId: string; body: string }
-  | { kind: "agent_status"; agentId: string; status: "online" | "offline" };
+  | { kind: "agent_status"; agentId: string; status: "online" | "offline" }
+  | { kind: "task_update"; taskId: string; agentId: string; state: "processing" | "completed" | "failed"; resultBody?: string; errorCode?: string };

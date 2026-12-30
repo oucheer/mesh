@@ -112,16 +112,15 @@ describe("Gateway 设备通道", () => {
       method: "POST",
       url: "/v1/agents",
       headers: authorization(bob),
-      payload: { displayName: "Bob Device Agent", provider: "echo", deviceId: device.deviceId },
+      payload: {
+        displayName: "Bob Device Agent",
+        provider: "my-local-agent",
+        deviceId: device.deviceId,
+      },
     });
     expect(createdAgent.statusCode).toBe(201);
     const agent = createdAgent.json() as AgentResponse;
 
-    // 通过测试种子切换为设备 Provider，验证 Gateway 通道，而不是走 Echo 进程内回复。
-    await db.agent.update({
-      where: { id: agent.id },
-      data: { provider: "codex" },
-    });
     const permission = await app.inject({
       method: "POST",
       url: `/v1/agents/${agent.id}/permissions`,
@@ -191,17 +190,19 @@ describe("Gateway 设备通道", () => {
     const device = await pairDevice(app, owner);
     const socket = await openGateway(app, device.deviceToken, device.deviceId);
 
+    const closePromise = waitForClose(socket);
     const revoked = await app.inject({
       method: "DELETE",
       url: `/v1/devices/${device.deviceId}`,
       headers: authorization(owner),
     });
     expect(revoked.statusCode).toBe(200);
-    const closed = await waitForClose(socket);
+    const closed = await closePromise;
     expect(closed.code).toBe(1008);
 
     const retry = new WebSocket(gatewayUrl(app, device.deviceToken));
-    const retryClosed = await waitForClose(retry);
+    const retryClosedPromise = waitForClose(retry);
+    const retryClosed = await retryClosedPromise;
     expect(retryClosed.code).toBe(1008);
   });
 });

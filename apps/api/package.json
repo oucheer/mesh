@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "prisma generate",
-    "db:init": "prisma db execute --file prisma/migrations/000_init/migration.sql --schema prisma/schema.prisma",
+    "db:init": "prisma db execute --file prisma/migrations/000_init/migration.sql --schema prisma/schema.prisma && prisma db execute --file prisma/migrations/000_tasks/migration.sql --schema prisma/schema.prisma",
     "db:migrate": "prisma migrate dev"
   },
   "dependencies": {

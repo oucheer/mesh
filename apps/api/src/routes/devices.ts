@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { ERROR_CODES, PROVIDER_AVAILABILITY, type AgentSummary } from "@mesh/contracts";
+import { ERROR_CODES, type AgentSummary } from "@mesh/contracts";
 import { db } from "../db.js";
 import { AppError } from "../errors.js";
 import { requireAuth } from "../auth/session.js";
@@ -25,12 +25,11 @@ function deviceStatus(device: { revokedAt: Date | null }): "active" | "revoked" 
 }
 
 function toAgentSummary(agent: AgentRow, viewerId: string, sharedWithViewer = false): AgentSummary {
-  const providerAvailable = PROVIDER_AVAILABILITY[agent.provider as keyof typeof PROVIDER_AVAILABILITY]?.available;
   return {
     id: agent.id,
     displayName: agent.displayName,
     provider: agent.provider as AgentSummary["provider"],
-    status: agent.status === "online" && providerAvailable ? "online" : "offline",
+    status: agent.status === "online" ? "online" : "offline",
     isDefaultReceiver: agent.isDefaultReceiver,
     deviceId: agent.deviceId,
     sharedWithViewer: viewerId !== agent.userId ? sharedWithViewer : false,

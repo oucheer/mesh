@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 
 const apiDir = path.resolve(import.meta.dirname, "..", "..");
-const migrationFile = path.join(apiDir, "prisma", "migrations", "000_init", "migration.sql");
+const migrationsDir = path.join(apiDir, "prisma", "migrations");
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 
@@ -20,9 +20,15 @@ export async function createTestApp(): Promise<{
   const workDir = await mkdtemp(path.join(tmpdir(), "mesh-api-test-"));
   const dbFile = path.join(workDir, "test.db");
   const databaseUrl = `file:${dbFile.split(path.sep).join("/")}`;
-  const migrationSql = await readFile(migrationFile, "utf8");
   const database = new DatabaseSync(dbFile);
-  database.exec(migrationSql);
+  const migrationDirs = (await readdir(migrationsDir, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const dir of migrationDirs) {
+    const migrationSql = await readFile(path.join(migrationsDir, dir, "migration.sql"), "utf8");
+    database.exec(migrationSql);
+  }
   database.close();
 
   process.env.DATABASE_URL = databaseUrl;

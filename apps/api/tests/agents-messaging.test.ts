@@ -145,6 +145,44 @@ describe("Agent 分享与消息路由", () => {
     expect(sent.json()).toMatchObject({ error_code: "MESSAGE_TYPE_NOT_ALLOWED" });
   });
 
+  it("本地自定义 Provider 可创建且真实在线状态不被 Provider 列表覆盖", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: authorization(bob),
+      payload: { displayName: "Bob Local Agent", provider: " Local Agent " },
+    });
+    expect(created.statusCode).toBe(201);
+    const agent = created.json() as AgentResponse;
+    expect(agent.provider).toBe("local_agent");
+
+    await db.agent.update({
+      where: { id: agent.id },
+      data: { status: "online" },
+    });
+    const agents = await app.inject({
+      method: "GET",
+      url: "/v1/agents",
+      headers: authorization(bob),
+    });
+    expect(agents.json() as AgentResponse[]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: agent.id, provider: "local_agent", status: "online" }),
+      ]),
+    );
+  });
+
+  it("非法 Provider 标识被拒绝", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: authorization(bob),
+      payload: { displayName: "Invalid Provider Agent", provider: "not valid!" },
+    });
+    expect(created.statusCode).toBe(422);
+    expect(created.json()).toMatchObject({ error_code: "VALIDATION_ERROR" });
+  });
+
   it("TC-012：撤销分享后后续消息被拒绝", async () => {
     const visible = await app.inject({
       method: "GET",

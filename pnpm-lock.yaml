@@ -48,6 +48,28 @@ importers:
         specifier: ^8.23.4
         version: 8.23.4
 
+  apps/gateway:
+    dependencies:
+      '@mesh/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      ws:
+        specifier: ^8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+      tsx:
+        specifier: ^4.19.2
+        version: 4.23.16
+      typescript:
+        specifier: ^5.7.0
+        version: 5.7.2
+
   apps/web:
     dependencies:
       '@mesh/contracts':

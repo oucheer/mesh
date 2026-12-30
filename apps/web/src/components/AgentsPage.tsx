@@ -3,7 +3,7 @@ import { Bot, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { ApiError, api, get, post } from "../api";
 import type { AgentPermissionSummary, AgentSummary, DeviceSummary, FriendEntry } from "../types";
 import type { ClientEvent } from "@mesh/contracts";
-import { PROVIDER_AVAILABILITY } from "@mesh/contracts";
+import { KNOWN_PROVIDER_METADATA } from "@mesh/contracts";
 
 type Props = { incoming: ClientEvent | null };
 
@@ -14,6 +14,7 @@ export function AgentsPage({ incoming }: Props) {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<AgentPermissionSummary[]>([]);
   const [agentName, setAgentName] = useState("");
+  const [provider, setProvider] = useState("local");
   const [deviceName, setDeviceName] = useState("");
   const [devicePlatform, setDevicePlatform] = useState("local");
   const [selectedDevice, setSelectedDevice] = useState("");
@@ -60,7 +61,7 @@ export function AgentsPage({ incoming }: Props) {
     try {
       const agent = await post<AgentSummary>("/agents", {
         displayName: agentName,
-        provider: "echo",
+        provider: provider.trim().toLowerCase() || "local",
         ...(selectedDevice ? { deviceId: selectedDevice } : {}),
       });
       setAgentName("");
@@ -136,6 +137,7 @@ export function AgentsPage({ incoming }: Props) {
   }
 
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId);
+  const providerLabel = (value: string) => KNOWN_PROVIDER_METADATA[value]?.label ?? value;
 
   return (
     <div className="page">
@@ -148,31 +150,36 @@ export function AgentsPage({ incoming }: Props) {
         <h2>添加 Agent</h2>
         <form className="inline-form" onSubmit={createAgent}>
           <input value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="Agent 显示名" required />
+          <input
+            value={provider}
+            onChange={(event) => setProvider(event.target.value)}
+            list="agent-provider-options"
+            placeholder="Provider 标识"
+            required
+          />
           <select value={selectedDevice} onChange={(event) => setSelectedDevice(event.target.value)}>
             <option value="">暂不绑定设备</option>
             {devices.filter((device) => device.status === "active").map((device) => (
               <option key={device.id} value={device.id}>{device.name}</option>
             ))}
           </select>
-          <button className="primary" type="submit"><Plus size={16} /> Echo</button>
+          <button className="primary" type="submit"><Plus size={16} /> 添加 Agent</button>
         </form>
-        <div className="provider-grid">
-          {Object.entries(PROVIDER_AVAILABILITY).map(([provider, availability]) => (
-            <div key={provider} className={availability.available ? "provider-tile" : "provider-tile disabled"}>
-              <strong>{availability.label}</strong>
-              <small>{availability.note}</small>
-            </div>
+        <datalist id="agent-provider-options">
+          {Object.keys(KNOWN_PROVIDER_METADATA).map((option) => (
+            <option key={option} value={option} />
           ))}
-        </div>
+          <option value="local" />
+        </datalist>
       </section>
       <section className="panel">
         <h2>Agent 列表</h2>
-        {agents.length === 0 ? <p className="empty">还没有 Agent。先创建一个 Echo 演示实例。</p> : agents.map((agent) => (
+        {agents.length === 0 ? <p className="empty">还没有 Agent。</p> : agents.map((agent) => (
           <div key={agent.id} className={agent.id === selectedAgentId ? "result-row active" : "result-row"}>
             <span className="avatar"><Bot size={16} /></span>
             <div>
               <strong>{agent.displayName}</strong>
-              <small>{agent.provider} · {agent.status === "online" ? "在线" : "离线"}{agent.isDefaultReceiver ? " · 默认接收" : ""}</small>
+              <small>{providerLabel(agent.provider)} · {agent.status === "online" ? "在线" : "离线"}{agent.isDefaultReceiver ? " · 默认接收" : ""}</small>
             </div>
             <div className="actions">
               <button className="ghost" type="button" onClick={() => setSelectedAgentId(agent.id)}>管理</button>

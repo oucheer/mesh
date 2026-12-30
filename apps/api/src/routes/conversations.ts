@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
-import { ERROR_CODES, PROVIDER_AVAILABILITY, type MessageDTO } from "@mesh/contracts";
+import { ERROR_CODES, type MessageDTO } from "@mesh/contracts";
 import { db } from "../db.js";
 import { AppError } from "../errors.js";
 import { requireAuth } from "../auth/session.js";
@@ -99,10 +99,6 @@ async function validateTargetAgent(
   const agent = await db.agent.findUnique({ where: { id: agentId } });
   if (!agent || agent.userId !== peerId || agent.status === "deleted") {
     throw new AppError(404, ERROR_CODES.AGENT_NOT_FOUND, "目标 Agent 不存在");
-  }
-  const availability = PROVIDER_AVAILABILITY[agent.provider as keyof typeof PROVIDER_AVAILABILITY];
-  if (!availability?.available) {
-    throw new AppError(422, ERROR_CODES.PROVIDER_NOT_AVAILABLE, `${availability?.label ?? "该 Provider"} 当前不可用`);
   }
   const permission = await db.agentPermission.findFirst({
     where: {

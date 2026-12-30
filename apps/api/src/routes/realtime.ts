@@ -33,6 +33,7 @@ function closeUnauthorized(socket: WebSocket): void {
 
 export function registerRealtimeRoutes(app: FastifyInstance): void {
   app.get("/v1/ws", { websocket: true }, async (socket, request) => {
+    request.ws = false;
     const query = request.query as { token?: string };
     try {
       const userId = await authenticateBrowserSocket(query.token);
@@ -40,10 +41,12 @@ export function registerRealtimeRoutes(app: FastifyInstance): void {
       socket.on("close", () => removeUserSocket(userId, socket));
     } catch {
       closeUnauthorized(socket);
+      return;
     }
   });
 
   app.get("/v1/ws/gateway", { websocket: true }, async (socket, request) => {
+    request.ws = false;
     const query = request.query as { token?: string };
     let device: Awaited<ReturnType<typeof authenticateDeviceSocket>>;
     try {
@@ -61,18 +64,24 @@ export function registerRealtimeRoutes(app: FastifyInstance): void {
       data: { lastSeenAt: new Date() },
     });
 
-    const pendingMessages = await db.message.findMany({
-      where: {
-        deliveryState: { in: ["accepted", "queued"] },
-        targetAgent: { deviceId: device.id, status: { not: "deleted" } },
-      },
-      orderBy: { sequence: "asc" },
-      select: { id: true },
-    });
+    let pendingMessageIds: string[] = [];
+    try {
+      const pendingMessages = await db.message.findMany({
+        where: {
+          deliveryState: { in: ["accepted", "queued"] },
+          targetAgent: { deviceId: device.id, status: { not: "deleted" } },
+        },
+        orderBy: { sequence: "asc" },
+        select: { id: true },
+      });
+      pendingMessageIds = pendingMessages.map((message) => message.id);
+    } catch (error) {
+      request.log.error({ err: error }, "读取 Gateway 待投递消息失败");
+    }
     socket.send(JSON.stringify({
       kind: "ready",
       deviceId: device.id,
-      pendingMessageIds: pendingMessages.map((message) => message.id),
+      pendingMessageIds,
     }));
     await deliverPendingMessages(device.id);
 

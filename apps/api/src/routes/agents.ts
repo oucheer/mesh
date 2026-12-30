@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { ERROR_CODES, PROVIDER_AVAILABILITY } from "@mesh/contracts";
+import { ERROR_CODES, isValidAgentProvider, normalizeAgentProvider } from "@mesh/contracts";
 import { db } from "../db.js";
 import { AppError } from "../errors.js";
 import { requireAuth } from "../auth/session.js";
@@ -62,10 +62,9 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       isDefaultReceiver?: boolean;
     };
     const displayName = validateAgentName(body.displayName);
-    const provider = body.provider ?? "echo";
-    const availability = PROVIDER_AVAILABILITY[provider as keyof typeof PROVIDER_AVAILABILITY];
-    if (!availability?.available) {
-      throw new AppError(422, ERROR_CODES.PROVIDER_NOT_AVAILABLE, `${availability?.label ?? "该 Provider"} 当前不可用`);
+    const provider = normalizeAgentProvider(body.provider ?? "echo");
+    if (!isValidAgentProvider(provider)) {
+      throw new AppError(422, ERROR_CODES.VALIDATION_ERROR, "Provider 标识只能是 1 到 64 位小写字母、数字、下划线或连字符");
     }
     if (body.deviceId) {
       await validateOwnedDevice(body.deviceId, viewer.id);
