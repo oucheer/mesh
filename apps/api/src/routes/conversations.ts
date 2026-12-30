@@ -197,6 +197,38 @@ export function registerConversationRoutes(app: FastifyInstance): void {
     return { conversationId, peer: toProfile(peer, viewer.id) };
   });
 
+  app.get("/v1/conversations/:conversationId/agents", async (request) => {
+    const viewer = requireAuth(request);
+    const params = request.params as { conversationId?: string };
+    const conversationId = params.conversationId ?? "";
+    await getMembership(conversationId, viewer.id);
+    const peerId = await getMessagePeerId(conversationId, viewer.id);
+    const agents = await db.agent.findMany({
+      where: {
+        userId: peerId,
+        status: { not: "deleted" },
+        permissions: {
+          some: { granteeUserId: viewer.id, revokedAt: null },
+        },
+      },
+      include: {
+        permissions: {
+          where: { granteeUserId: viewer.id, revokedAt: null },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return agents.map((agent) => ({
+      id: agent.id,
+      displayName: agent.displayName,
+      provider: agent.provider,
+      status: agent.status === "online" ? "online" : "offline",
+      isDefaultReceiver: agent.isDefaultReceiver,
+      deviceId: agent.deviceId,
+      sharedWithViewer: true,
+    }));
+  });
+
   app.get("/v1/conversations/:conversationId/messages", async (request) => {
     const viewer = requireAuth(request);
     const params = request.params as { conversationId?: string };

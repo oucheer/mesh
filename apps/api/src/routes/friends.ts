@@ -287,7 +287,18 @@ export function registerFriendRoutes(app: FastifyInstance): void {
       const conversationId = await findConversationBetween(viewer.id, friend.id);
       return { user: toProfile(friend, viewer.id), conversationId };
     });
-    return Promise.all(friends);
+    return Promise.all(
+      friendships.map(async (f) => {
+        const friend = f.userAId === viewer.id ? f.userB : f.userA;
+        const conversationId = await findConversationBetween(viewer.id, friend.id);
+        const profile = toProfile(friend, viewer.id);
+        return {
+          user: profile,
+          presence: profile.online === true ? "online" : "offline",
+          conversationId,
+        };
+      }),
+    );
   });
 
   app.delete("/v1/friends/:userId", async (request) => {
