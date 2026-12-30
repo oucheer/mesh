@@ -4,6 +4,9 @@ import { AppError } from "./errors.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerFriendRoutes } from "./routes/friends.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
+import { registerDeviceRoutes } from "./routes/devices.js";
+import { registerAgentRoutes } from "./routes/agents.js";
+import { registerRealtimeRoutes } from "./routes/realtime.js";
 import { loadAuthUser } from "./auth/session.js";
 import { db } from "./db.js";
 
@@ -46,6 +49,9 @@ export async function buildApp() {
   registerAuthRoutes(app);
   registerFriendRoutes(app);
   registerConversationRoutes(app);
+  registerDeviceRoutes(app);
+  registerAgentRoutes(app);
+  registerRealtimeRoutes(app);
 
   app.addHook("onClose", async () => {
     await db.$disconnect();
