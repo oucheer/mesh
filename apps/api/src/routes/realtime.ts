@@ -6,6 +6,7 @@ import { AppError } from "../errors.js";
 import { verifySessionToken } from "../auth/tokens.js";
 import { hashOpaqueToken } from "../auth/opaque.js";
 import { addUserSocket, getDeviceSocket, removeDeviceSocket, removeUserSocket, setDeviceSocket, emitToUser } from "../services/realtime.js";
+import { createAgentReply, deliverPendingMessages } from "../services/agent-messages.js";
 
 async function authenticateBrowserSocket(token: string | undefined): Promise<string> {
   if (!token) throw new AppError(401, "AUTH_REQUIRED", "未登录");
@@ -73,6 +74,7 @@ export function registerRealtimeRoutes(app: FastifyInstance): void {
       deviceId: device.id,
       pendingMessageIds: pendingMessages.map((message) => message.id),
     }));
+    await deliverPendingMessages(device.id);
 
     socket.on("message", async (raw: unknown) => {
       let event: GatewayInboundEvent;
@@ -125,6 +127,20 @@ export function registerRealtimeRoutes(app: FastifyInstance): void {
               deliveryState: event.state,
             });
           }
+        }
+      }
+      if (event.kind === "agent_reply") {
+        const originalMessage = await db.message.findUnique({
+          where: { id: event.messageId },
+          include: { targetAgent: true },
+        });
+        const agent = originalMessage?.targetAgent;
+        if (originalMessage && agent && agent.id === event.agentId && agent.deviceId === device.id) {
+          await db.message.update({
+            where: { id: originalMessage.id },
+            data: { deliveryState: "processing" },
+          });
+          await createAgentReply(originalMessage, agent, event.body);
         }
       }
     });

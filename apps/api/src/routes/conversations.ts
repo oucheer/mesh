@@ -7,6 +7,7 @@ import { requireAuth } from "../auth/session.js";
 import { recordAudit } from "../services/audit.js";
 import { consume } from "../services/rate-limit.js";
 import { emitToUser } from "../services/realtime.js";
+import { deliverMessageToAgent } from "../services/agent-messages.js";
 import { areFriends, hasBlockBetween, ensureDirectConversation, toProfile } from "./friends.js";
 
 const MAX_MESSAGE_LENGTH = 8000;
@@ -96,7 +97,7 @@ async function validateTargetAgent(
   peerId: string,
 ): Promise<void> {
   const agent = await db.agent.findUnique({ where: { id: agentId } });
-  if (!agent || agent.userId !== peerId) {
+  if (!agent || agent.userId !== peerId || agent.status === "deleted") {
     throw new AppError(404, ERROR_CODES.AGENT_NOT_FOUND, "目标 Agent 不存在");
   }
   const availability = PROVIDER_AVAILABILITY[agent.provider as keyof typeof PROVIDER_AVAILABILITY];
@@ -324,6 +325,11 @@ export function registerConversationRoutes(app: FastifyInstance): void {
       const dto = toMessageDTO(message);
       emitToUser(sender.id, { kind: "conversation.message", conversationId, message: dto });
       emitToUser(peerId, { kind: "conversation.message", conversationId, message: dto });
+      if (message.targetAgentId) {
+        await deliverMessageToAgent(message.id).catch(() => {
+          // 发送异常不回滚已持久化消息；网关重连时会重新投递。
+        });
+      }
       await recordAudit(db, {
         actorUserId: sender.id,
         subjectUserId: peerId,
