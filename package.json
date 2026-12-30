@@ -1,0 +1,17 @@
+{
+  "name": "mesh",
+  "private": true,
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:init": "pnpm --filter @mesh/api db:init",
+    "dev:api": "pnpm --filter @mesh/api dev",
+    "dev:web": "pnpm --filter @mesh/web dev",
+    "dev:gateway": "pnpm --filter @mesh/gateway dev"
+  }
+}

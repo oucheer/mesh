@@ -9,6 +9,7 @@
 ## 决策
 
 - 开发与测试使用 Prisma + SQLite（单文件数据库）。
+- 本机 schema-engine 无法启动（`prisma migrate/db push` 报 "Schema engine error"），因此基线迁移为手写 SQL（`apps/api/prisma/migrations/000_init/migration.sql`），通过 `pnpm db:init`（内部 `prisma db execute`）应用。后续增量迁移同样先写 SQL 再应用；正常环境下仍可用 `prisma migrate dev`。
 - 消息投递采用“先持久化 → WebSocket 推送 → 网关 ACK → 重连补投”的单进程简化方案。
 - 生产部署迁移到 PostgreSQL 时按 Prisma provider 切换执行迁移；投递层再引入真正的队列/outbox。
 

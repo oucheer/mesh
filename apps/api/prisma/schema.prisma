@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  handle             String    @unique
+  nickname           String
+  avatarUrl          String?
+  bio                String?
+  profileVisibility  String    @default("everyone")
+  presenceVisibility String    @default("friends")
+  status             String    @default("active")
+  passwordHash       String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  sessions       Session[]
+  authIdentities AuthIdentity[]
+  devices        Device[]
+  agents         Agent[]
+  friendRequestsSent     FriendRequest[] @relation("FriendRequestSender")
+  friendRequestsReceived FriendRequest[] @relation("FriendRequestReceiver")
+  friendshipsAsA Friendship[] @relation("FriendshipUserA")
+  friendshipsAsB Friendship[] @relation("FriendshipUserB")
+  blocksMade     Block[]      @relation("BlockRecordBlocker")
+  blocksReceived Block[]      @relation("BlockRecordBlocked")
+  conversations  ConversationMember[]
+  messagesSent   Message[]    @relation("MessageSender")
+  messagesReceived Message[]  @relation("MessageRecipient")
+  agentGrants    AgentPermission[] @relation("PermissionGrantee")
+  auditEvents    AuditEvent[] @relation("AuditActor")
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model AuthIdentity {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+  provider        String
+  providerSubject String
+  displayName     String?
+  linkedAt        DateTime @default(now())
+
+  @@unique([provider, providerSubject])
+}
+
+model Device {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  name       String
+  platform   String    @default("unknown")
+  status     String    @default("active")
+  tokenHash  String    @unique
+  lastSeenAt DateTime?
+  pairedAt   DateTime  @default(now())
+  revokedAt  DateTime?
+
+  agents Agent[]
+}
+
+model PairingCode {
+  id         String    @id @default(cuid())
+  userId     String
+  codeHash   String    @unique
+  deviceName String
+  platform   String    @default("unknown")
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+model Agent {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id])
+  deviceId         String?
+  device           Device?   @relation(fields: [deviceId], references: [id])
+  provider         String
+  displayName      String
+  runtimeMode      String    @default("local")
+  capabilities     String    @default("[\"text\"]")
+  visibility       String    @default("private")
+  isDefaultReceiver Boolean  @default(false)
+  status           String    @default("offline")
+  lastSeenAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  permissions AgentPermission[]
+  messages    Message[]
+}
+
+model AgentPermission {
+  id             String    @id @default(cuid())
+  agentId        String
+  agent          Agent     @relation(fields: [agentId], references: [id])
+  granteeUserId  String
+  grantee        User      @relation("PermissionGrantee", fields: [granteeUserId], references: [id])
+  allowedTypes   String    @default("[\"text\"]")
+  createdAt      DateTime  @default(now())
+  revokedAt      DateTime?
+
+  @@unique([agentId, granteeUserId])
+  @@index([granteeUserId])
+}
+
+model FriendRequest {
+  id          String    @id @default(cuid())
+  senderId    String
+  sender      User      @relation("FriendRequestSender", fields: [senderId], references: [id])
+  receiverId  String
+  receiver    User      @relation("FriendRequestReceiver", fields: [receiverId], references: [id])
+  note        String?
+  status      String    @default("pending")
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  @@index([receiverId, status])
+  @@index([senderId, status])
+}
+
+model Friendship {
+  id        String   @id @default(cuid())
+  userAId   String
+  userA     User     @relation("FriendshipUserA", fields: [userAId], references: [id])
+  userBId   String
+  userB     User     @relation("FriendshipUserB", fields: [userBId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([userAId, userBId])
+  @@index([userAId])
+  @@index([userBId])
+}
+
+model Block {
+  id        String   @id @default(cuid())
+  blockerId String
+  blocker   User     @relation("BlockRecordBlocker", fields: [blockerId], references: [id])
+  blockedId String
+  blocked   User     @relation("BlockRecordBlocked", fields: [blockedId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+}
+
+model Conversation {
+  id            String   @id @default(cuid())
+  type          String   @default("direct")
+  createdAt     DateTime @default(now())
+  lastMessageAt DateTime?
+
+  members  ConversationMember[]
+  messages Message[]
+}
+
+model ConversationMember {
+  id               String @id @default(cuid())
+  conversationId   String
+  conversation     Conversation @relation(fields: [conversationId], references: [id])
+  userId           String
+  user             User   @relation(fields: [userId], references: [id])
+  lastReadSequence Int    @default(0)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id               String    @id @default(cuid())
+  conversationId   String
+  conversation     Conversation @relation(fields: [conversationId], references: [id])
+  sequence         Int
+  senderUserId     String
+  sender           User      @relation("MessageSender", fields: [senderUserId], references: [id])
+  recipientUserId  String?
+  recipient        User?     @relation("MessageRecipient", fields: [recipientUserId], references: [id])
+  targetAgentId    String?
+  targetAgent      Agent?    @relation(fields: [targetAgentId], references: [id])
+  type             String
+  body             String
+  clientMessageId  String?
+  deliveryState    String    @default("accepted")
+  correlationId    String?
+  createdAt        DateTime  @default(now())
+
+  @@unique([conversationId, senderUserId, clientMessageId])
+  @@index([conversationId, sequence])
+}
+
+model AuditEvent {
+  id            String   @id @default(cuid())
+  actorUserId   String?
+  actor         User?    @relation("AuditActor", fields: [actorUserId], references: [id])
+  subjectUserId String?
+  action        String
+  resourceType  String?
+  resourceId    String?
+  decision      String?
+  detail        String?
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+}

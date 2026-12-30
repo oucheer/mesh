@@ -1,1 +1,9 @@
-".env" / "node_modules" / "dist" / ".turbo" / "*.log"
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+.turbo/
+*.log
+*.db
+*.sqlite
