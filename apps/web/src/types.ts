@@ -1,11 +1,51 @@
 import type {
   AgentSummary,
+  AttachmentDTO,
+  AttachmentUploadSessionDTO,
+  AuditEventDTO,
+  AuditEventListDTO,
+  ConversationMemberDTO,
   ConversationSummary,
+  ConversationType,
+  DeviceRequestDTO,
   DeviceSummary,
+  DiscoveredAgentDTO,
+  DiscoveredAgentReport,
+  DiscoveredAgentsResponse,
+  DiscoveredDeviceDTO,
   FriendEntry,
   FriendRequestDTO,
+  FriendRequestPolicy,
+  GroupConversationCreateResponse,
+  GroupInviteDTO,
+  GroupJoinRequestDTO,
+  GroupJoinResultDTO,
+  GroupMemberRole,
+  ExportJobDTO,
+  ExportJobKind,
+  ExportJobListDTO,
+  ExportJobStatus,
   MessageDTO,
+  MessageSearchResultDTO,
+  NotificationDTO,
+  NotificationListDTO,
+  NotificationPreferencesDTO,
+  NotificationType,
+  OAuthIdentityDTO,
+  OAuthProviderInfo,
+  OAuthStartResponse,
+  RetentionRunResultDTO,
+  SessionSummaryDTO,
+  TaskApprovalDTO,
+  TaskApprovalPolicy,
+  TaskArtifactDTO,
+  TaskDTO,
+  TaskEventDTO,
+  TaskScope,
+  TaskStatus,
   UserProfile,
+  WebhookConfigDTO,
+  WebhookUpdateResponse,
 } from "@mesh/contracts";
 
 export type SelfProfile = {
@@ -16,6 +56,8 @@ export type SelfProfile = {
   bio: string | null;
   profileVisibility: "everyone" | "friends" | "nobody";
   presenceVisibility: "everyone" | "friends" | "nobody";
+  friendRequestPolicy: FriendRequestPolicy;
+  role: "user" | "admin";
   createdAt: string;
 };
 
@@ -23,12 +65,57 @@ export type PublicProfile = UserProfile & { online?: boolean };
 
 export type {
   AgentSummary,
+  AttachmentDTO,
+  AttachmentUploadSessionDTO,
+  AuditEventDTO,
+  AuditEventListDTO,
+  ConversationMemberDTO,
   ConversationSummary,
+  ConversationType,
+  DeviceRequestDTO,
   DeviceSummary,
+  DiscoveredAgentDTO,
+  DiscoveredAgentReport,
+  DiscoveredAgentsResponse,
+  DiscoveredDeviceDTO,
   FriendEntry,
   FriendRequestDTO,
+  FriendRequestPolicy,
+  GroupConversationCreateResponse,
+  GroupInviteDTO,
+  GroupJoinRequestDTO,
+  GroupJoinResultDTO,
+  GroupMemberRole,
+  ExportJobDTO,
+  ExportJobKind,
+  ExportJobListDTO,
+  ExportJobStatus,
   MessageDTO,
+  MessageSearchResultDTO,
+  NotificationDTO,
+  NotificationListDTO,
+  NotificationPreferencesDTO,
+  NotificationType,
+  OAuthIdentityDTO,
+  OAuthProviderInfo,
+  OAuthStartResponse,
+  RetentionRunResultDTO,
+  SessionSummaryDTO,
+  TaskApprovalDTO,
+  TaskApprovalPolicy,
+  TaskArtifactDTO,
+  TaskDTO,
+  TaskEventDTO,
+  TaskScope,
+  TaskStatus,
   UserProfile,
+  WebhookConfigDTO,
+  WebhookUpdateResponse,
+};
+
+export type TaskDetailResponse = {
+  task: TaskDTO;
+  events: TaskEventDTO[];
 };
 
 export type MessagesResponse = {

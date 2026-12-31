@@ -9,8 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "prisma generate",
-    "db:init": "prisma db execute --file prisma/migrations/000_init/migration.sql --schema prisma/schema.prisma && prisma db execute --file prisma/migrations/000_tasks/migration.sql --schema prisma/schema.prisma",
-    "db:migrate": "prisma migrate dev"
+    "db:init": "node scripts/db-init.mjs",
+    "db:migrate": "prisma migrate dev",
+    "admin:set": "node scripts/set-admin.mjs"
   },
   "dependencies": {
     "@fastify/websocket": "^11.0.1",

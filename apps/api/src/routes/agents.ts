@@ -1,12 +1,14 @@
 import type { FastifyInstance } from "fastify";
-import { ERROR_CODES, isValidAgentProvider, normalizeAgentProvider } from "@mesh/contracts";
+import { ERROR_CODES, isValidAgentProvider, normalizeAgentProvider, type TaskApprovalPolicy } from "@mesh/contracts";
 import { db } from "../db.js";
 import { AppError } from "../errors.js";
 import { requireAuth } from "../auth/session.js";
 import { recordAudit } from "../services/audit.js";
-import { areFriends, hasBlockBetween, toProfile } from "./friends.js";
+import { areFriends, hasBlockBetween, toProfileForViewer } from "./friends.js";
 import { toAgentSummary } from "./devices.js";
-import { emitToUser } from "../services/realtime.js";
+import { emitToUser, sendToDevice } from "../services/realtime.js";
+import { cancelActiveTasksByAgent } from "../services/tasks.js";
+import { parseApprovalPolicy } from "../services/approval-policy.js";
 
 const MAX_NAME_LENGTH = 80;
 
@@ -15,6 +17,7 @@ type AgentRow = {
   userId: string;
   displayName: string;
   provider: string;
+  approvalPolicy: string;
   status: string;
   isDefaultReceiver: boolean;
   deviceId: string | null;
@@ -60,8 +63,11 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       provider?: string;
       deviceId?: string;
       isDefaultReceiver?: boolean;
+      approvalPolicy?: unknown;
     };
     const displayName = validateAgentName(body.displayName);
+    const approvalPolicy: TaskApprovalPolicy =
+      body.approvalPolicy === undefined ? { mode: "owner_only", tools: [] } : parseApprovalPolicy(body.approvalPolicy);
     const provider = normalizeAgentProvider(body.provider ?? "echo");
     if (!isValidAgentProvider(provider)) {
       throw new AppError(422, ERROR_CODES.VALIDATION_ERROR, "Provider 标识只能是 1 到 64 位小写字母、数字、下划线或连字符");
@@ -76,6 +82,7 @@ export function registerAgentRoutes(app: FastifyInstance): void {
         provider,
         deviceId: body.deviceId ?? null,
         isDefaultReceiver: body.isDefaultReceiver === true,
+        approvalPolicy: JSON.stringify(approvalPolicy),
       },
     });
     if (agent.isDefaultReceiver) {
@@ -90,6 +97,10 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       resourceType: "agent",
       resourceId: agent.id,
     });
+    if (agent.deviceId) {
+      sendToDevice(agent.deviceId, { kind: "agent_assigned", agentId: agent.id, provider: agent.provider });
+    }
+    emitToUser(viewer.id, { kind: "device.updated" });
     reply.code(201);
     return toAgentSummary(agent, viewer.id);
   });
@@ -101,17 +112,21 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       displayName?: string;
       isDefaultReceiver?: boolean;
       deviceId?: string | null;
+      approvalPolicy?: unknown;
     };
     const agent = await getOwnedAgent(params.agentId ?? "", viewer.id);
     if (body.deviceId) {
       await validateOwnedDevice(body.deviceId, viewer.id);
     }
+    const approvalPolicy =
+      body.approvalPolicy !== undefined ? parseApprovalPolicy(body.approvalPolicy) : undefined;
     const updated = await db.agent.update({
       where: { id: agent.id },
       data: {
         ...(body.displayName !== undefined ? { displayName: validateAgentName(body.displayName) } : {}),
         ...(body.isDefaultReceiver !== undefined ? { isDefaultReceiver: body.isDefaultReceiver } : {}),
         ...(body.deviceId !== undefined ? { deviceId: body.deviceId } : {}),
+        ...(approvalPolicy !== undefined ? { approvalPolicy: JSON.stringify(approvalPolicy) } : {}),
       },
     });
     if (updated.isDefaultReceiver) {
@@ -126,6 +141,15 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       resourceType: "agent",
       resourceId: updated.id,
     });
+    if (body.deviceId !== undefined && body.deviceId !== agent.deviceId) {
+      if (agent.deviceId) {
+        sendToDevice(agent.deviceId, { kind: "agent_unassigned", agentId: updated.id });
+      }
+      if (updated.deviceId) {
+        sendToDevice(updated.deviceId, { kind: "agent_assigned", agentId: updated.id, provider: updated.provider });
+      }
+      emitToUser(viewer.id, { kind: "device.updated" });
+    }
     return toAgentSummary(updated, viewer.id);
   });
 
@@ -149,6 +173,11 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       resourceType: "agent",
       resourceId: agent.id,
     });
+    if (agent.deviceId) {
+      sendToDevice(agent.deviceId, { kind: "agent_unassigned", agentId: agent.id });
+    }
+    emitToUser(viewer.id, { kind: "device.updated" });
+    await cancelActiveTasksByAgent(agent.id, "agent_deleted", { actorUserId: viewer.id });
     return { ok: true };
   });
 
@@ -161,13 +190,13 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       include: { grantee: true },
       orderBy: { createdAt: "desc" },
     });
-    return permissions.map((permission) => ({
+    return Promise.all(permissions.map(async (permission) => ({
       id: permission.id,
-      grantee: toProfile(permission.grantee, viewer.id),
+      grantee: await toProfileForViewer(permission.grantee, viewer.id),
       allowedTypes: JSON.parse(permission.allowedTypes) as string[],
       revokedAt: permission.revokedAt?.toISOString() ?? null,
       createdAt: permission.createdAt.toISOString(),
-    }));
+    })));
   });
 
   app.post("/v1/agents/:agentId/permissions", async (request, reply) => {
@@ -185,9 +214,13 @@ export function registerAgentRoutes(app: FastifyInstance): void {
     if (!(await areFriends(viewer.id, grantee.id))) {
       throw new AppError(403, ERROR_CODES.FRIEND_REQUIRED, "仅可分享给好友");
     }
-    const allowedTypes = body.allowedTypes ?? ["text"];
-    if (allowedTypes.length !== 1 || allowedTypes[0] !== "text") {
-      throw new AppError(400, ERROR_CODES.MESSAGE_TYPE_NOT_ALLOWED, "MVP 仅允许分享普通文本消息能力");
+    const allowedTypesRaw = Array.isArray(body.allowedTypes) ? body.allowedTypes : ["text"];
+    const allowedTypes = [...new Set(allowedTypesRaw)];
+    if (
+      allowedTypes.length === 0 ||
+      allowedTypes.some((type) => type !== "text" && type !== "task_request")
+    ) {
+      throw new AppError(400, ERROR_CODES.MESSAGE_TYPE_NOT_ALLOWED, "仅允许分享普通文本（text）与任务请求（task_request）能力");
     }
     const permission = await db.agentPermission.upsert({
       where: { agentId_granteeUserId: { agentId: agent.id, granteeUserId: grantee.id } },
@@ -205,7 +238,7 @@ export function registerAgentRoutes(app: FastifyInstance): void {
     reply.code(201);
     return {
       id: permission.id,
-      grantee: toProfile(grantee, viewer.id),
+      grantee: await toProfileForViewer(grantee, viewer.id),
       allowedTypes,
       revokedAt: null,
       createdAt: permission.createdAt.toISOString(),
@@ -235,6 +268,10 @@ export function registerAgentRoutes(app: FastifyInstance): void {
       resourceId: permission.id,
     });
     emitToUser(permission.granteeUserId, { kind: "agent.updated", agentId: agent.id });
+    await cancelActiveTasksByAgent(agent.id, "permission_revoked", {
+      granteeUserId: permission.granteeUserId,
+      actorUserId: viewer.id,
+    });
     return { ok: true };
   });
 }

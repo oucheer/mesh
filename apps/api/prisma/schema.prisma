@@ -15,6 +15,8 @@ model User {
   bio                String?
   profileVisibility  String    @default("everyone") @map("profile_visibility")
   presenceVisibility String    @default("friends") @map("presence_visibility")
+  friendRequestPolicy String   @default("everyone") @map("friend_request_policy")
+  role               String    @default("user")
   status             String    @default("active")
   passwordHash       String    @map("password_hash")
   createdAt          DateTime  @default(now()) @map("created_at")
@@ -32,10 +34,17 @@ model User {
   blocksMade             Block[]            @relation("BlockRecordBlocker")
   blocksReceived         Block[]            @relation("BlockRecordBlocked")
   conversations          ConversationMember[]
+  groupJoinRequests      ConversationJoinRequest[]
   messagesSent           Message[]          @relation("MessageSender")
   messagesReceived       Message[]          @relation("MessageRecipient")
   agentGrants            AgentPermission[]  @relation("PermissionGrantee")
+  tasksRequested         Task[]             @relation("TaskRequester")
+  tasksOwned             Task[]             @relation("TaskOwner")
+  taskApprovals          TaskApproval[]     @relation("TaskApprovalApprover")
+  taskApprovalSteps      TaskApprovalStep[] @relation("TaskApprovalStepApprover")
   auditEvents            AuditEvent[]       @relation("AuditActor")
+  exportJobs             ExportJob[]
+  deviceRequests         DeviceRequest[]
 
   @@map("users")
 }
@@ -78,8 +87,47 @@ model Device {
   revokedAt  DateTime? @map("revoked_at")
 
   agents Agent[]
+  discoveredAgents DiscoveredAgent[]
 
   @@map("devices")
+}
+
+/// 本地 Gateway 发起的免配对码设备接入请求；网页端允许后设备才归属该用户。
+model DeviceRequest {
+  id                   String    @id @default(cuid())
+  pollTokenHash        String    @unique(map: "device_requests_poll_token_hash_key") @map("poll_token_hash")
+  deviceName           String    @map("device_name")
+  platform             String    @default("unknown")
+  gatewayVersion       String?   @map("gateway_version")
+  status               String    @default("pending")
+  userId               String?   @map("user_id")
+  user                 User?     @relation(fields: [userId], references: [id])
+  deviceId             String?   @map("device_id")
+  deviceTokenEncrypted String?   @map("device_token_encrypted")
+  expiresAt            DateTime  @map("expires_at")
+  approvedAt           DateTime? @map("approved_at")
+  deniedAt             DateTime? @map("denied_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  @@index([status, expiresAt], map: "device_requests_status_expires_at_idx")
+  @@map("device_requests")
+}
+
+/// Gateway 上报的本机已检测到的 Agent CLI（如 Claude Code、Codex、OpenCode）。
+model DiscoveredAgent {
+  id          String   @id @default(cuid())
+  deviceId    String   @map("device_id")
+  device      Device   @relation(fields: [deviceId], references: [id])
+  key         String
+  label       String
+  commandPath String   @map("command_path")
+  version     String?
+  detectedAt  DateTime @default(now()) @map("detected_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([deviceId, key], map: "discovered_agents_device_id_key_key")
+  @@map("discovered_agents")
 }
 
 model PairingCode {
@@ -105,6 +153,7 @@ model Agent {
   displayName       String    @map("display_name")
   runtimeMode       String    @default("local") @map("runtime_mode")
   capabilities      String    @default("[\"text\"]")
+  approvalPolicy    String    @default("{\"mode\":\"owner_only\"}") @map("approval_policy")
   visibility        String    @default("private")
   isDefaultReceiver Boolean   @default(false) @map("is_default_receiver")
   status            String    @default("offline")
@@ -114,6 +163,7 @@ model Agent {
 
   permissions AgentPermission[]
   messages    Message[]
+  tasks       Task[]
 
   @@map("agents")
 }
@@ -178,11 +228,24 @@ model Block {
 model Conversation {
   id            String    @id @default(cuid())
   type          String    @default("direct")
+  /// 群聊标题；direct 会话为 null。
+  title         String?
+  /// 群主用户 id；direct 会话为 null。
+  ownerUserId   String?   @map("owner_user_id")
+  /// 群聊解散时间；解散后成员无法再读写。
+  dissolvedAt   DateTime? @map("dissolved_at")
+  /// 群公告内容；direct 会话或未设置时为 null。
+  announcement  String?
+  /// 群公告最近一次更新时间。
+  announcementUpdatedAt DateTime? @map("announcement_updated_at")
   createdAt     DateTime  @default(now()) @map("created_at")
   lastMessageAt DateTime? @map("last_message_at")
 
   members  ConversationMember[]
   messages Message[]
+  tasks    Task[]
+  invites  ConversationInvite[]
+  joinRequests ConversationJoinRequest[]
 
   @@map("conversations")
 }
@@ -193,11 +256,48 @@ model ConversationMember {
   conversation     Conversation @relation(fields: [conversationId], references: [id])
   userId           String       @map("user_id")
   user             User         @relation(fields: [userId], references: [id])
+  /// direct 会话为 member；群聊中 owner 为群主。
+  role             String       @default("member")
   lastReadSequence Int          @default(0) @map("last_read_sequence")
+  joinedAt         DateTime     @default(now()) @map("joined_at")
 
   @@unique([conversationId, userId], map: "conversation_members_conversation_id_user_id_key")
   @@index([userId], map: "conversation_members_user_id_idx")
   @@map("conversation_members")
+}
+
+/// 群聊邀请链接：凭 token 申请加入群聊，由群主决定是否批准。
+model ConversationInvite {
+  id             String      @id @default(cuid())
+  conversationId String      @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  /// 64 位随机 token（URL 中携带；DB 不存明文以外的信息）。
+  token          String      @unique
+  createdById    String      @map("created_by_id")
+  revokedAt      DateTime?   @map("revoked_at")
+  expiresAt      DateTime    @map("expires_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  @@index([conversationId], map: "conversation_invites_conversation_id_idx")
+  @@map("conversation_invites")
+}
+
+/// 群聊入群申请：通过邀请链接发起，群主批准后加入。
+model ConversationJoinRequest {
+  id             String      @id @default(cuid())
+  conversationId String      @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  userId         String      @map("user_id")
+  user           User        @relation(fields: [userId], references: [id])
+  /// pending / approved / rejected / revoked
+  status         String      @default("pending")
+  handledById    String?     @map("handled_by_id")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  handledAt      DateTime?   @map("handled_at")
+
+  @@unique([conversationId, userId], map: "conversation_join_requests_conversation_id_user_id_key")
+  @@index([conversationId, status], map: "conversation_join_requests_conversation_id_status_idx")
+  @@map("conversation_join_requests")
 }
 
 model Message {
@@ -216,7 +316,13 @@ model Message {
   clientMessageId String?      @map("client_message_id")
   deliveryState   String       @default("accepted") @map("delivery_state")
   correlationId   String?      @map("correlation_id")
+  recalledAt      DateTime?    @map("recalled_at")
+  /// 群消息中被 @ 的用户 id 列表（JSON 数组）；direct 消息为 null。
+  mentions        String?
   createdAt       DateTime     @default(now()) @map("created_at")
+
+  task            Task?
+  attachments     Attachment[]
 
   @@unique([conversationId, senderUserId, clientMessageId], map: "messages_conversation_id_sender_user_id_client_message_id_key")
   @@index([conversationId, sequence], map: "messages_conversation_id_sequence_idx")
@@ -236,19 +342,44 @@ model Task {
   resultBody      String?   @map("result_body")
   errorCode       String?   @map("error_code")
   attemptNumber   Int       @default(1) @map("attempt_number")
+  retryOfTaskId   String?   @map("retry_of_task_id")
   expiresAt       DateTime  @map("expires_at")
   startedAt       DateTime? @map("started_at")
   finishedAt      DateTime? @map("finished_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  approvals TaskApproval[]
-  events    TaskEvent[]
+  message   Message        @relation(fields: [messageId], references: [id])
+  conversation Conversation @relation(fields: [conversationId], references: [id])
+  requester User           @relation("TaskRequester", fields: [requesterUserId], references: [id])
+  owner     User           @relation("TaskOwner", fields: [ownerUserId], references: [id])
+  agent     Agent          @relation(fields: [agentId], references: [id])
+  approvals     TaskApproval[]
+  approvalSteps TaskApprovalStep[]
+  events        TaskEvent[]
+  artifacts     TaskArtifact[]
+  retryOf   Task?          @relation("TaskRetry", fields: [retryOfTaskId], references: [id])
+  retries   Task[]         @relation("TaskRetry")
 
   @@index([ownerUserId, status, createdAt], map: "tasks_owner_user_id_status_created_at_idx")
   @@index([requesterUserId, status, createdAt], map: "tasks_requester_user_id_status_created_at_idx")
   @@index([conversationId], map: "tasks_conversation_id_idx")
+  @@index([retryOfTaskId], map: "tasks_retry_of_task_id_idx")
   @@map("tasks")
+}
+
+model TaskArtifact {
+  id         String   @id @default(cuid())
+  taskId     String   @map("task_id")
+  task       Task     @relation(fields: [taskId], references: [id])
+  fileName   String   @map("file_name")
+  mimeType   String   @map("mime_type")
+  sizeBytes  Int      @map("size_bytes")
+  storageKey String   @unique(map: "task_artifacts_storage_key_key") @map("storage_key")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([taskId], map: "task_artifacts_task_id_idx")
+  @@map("task_artifacts")
 }
 
 model TaskApproval {
@@ -262,7 +393,60 @@ model TaskApproval {
   decidedAt      DateTime? @map("decided_at")
   expiresAt      DateTime  @map("expires_at")
 
+  task     Task @relation(fields: [taskId], references: [id])
+  approver User @relation("TaskApprovalApprover", fields: [approverUserId], references: [id])
+
   @@map("task_approvals")
+}
+
+/** 多级/条件审批链：按 step 升序依次决策；任一步骤拒绝即任务终止。 */
+model TaskApprovalStep {
+  id             String    @id @default(cuid())
+  taskId         String    @map("task_id")
+  step           Int
+  approverUserId String    @map("approver_user_id")
+  approverRole   String    @map("approver_role")
+  requestedScope String    @map("requested_scope")
+  decision       String?
+  decisionNote   String?   @map("decision_note")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  decidedAt      DateTime? @map("decided_at")
+  expiresAt      DateTime  @map("expires_at")
+
+  task     Task @relation(fields: [taskId], references: [id])
+  approver User @relation("TaskApprovalStepApprover", fields: [approverUserId], references: [id])
+
+  @@unique([taskId, step], map: "task_approval_steps_task_id_step_key")
+  @@index([approverUserId, decision], map: "task_approval_steps_approver_user_id_decision_idx")
+  @@map("task_approval_steps")
+}
+
+/** OAuth 授权请求的一次性 state（仅保存摘要）；用于绑定身份或第三方登录。 */
+model OauthState {
+  id           String    @id @default(cuid())
+  stateHash    String    @unique(map: "oauth_states_state_hash_key") @map("state_hash")
+  provider     String
+  intent       String
+  userId       String?   @map("user_id")
+  codeVerifier String?   @map("code_verifier")
+  expiresAt    DateTime  @map("expires_at")
+  usedAt       DateTime? @map("used_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([expiresAt], map: "oauth_states_expires_at_idx")
+  @@map("oauth_states")
+}
+
+/** OAuth 登录完成后交给前端换取会话的一次性短期凭证（仅保存摘要）。 */
+model OauthLoginCode {
+  id        String    @id @default(cuid())
+  codeHash  String    @unique(map: "oauth_login_codes_code_hash_key") @map("code_hash")
+  userId    String    @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("oauth_login_codes")
 }
 
 model TaskEvent {
@@ -273,8 +457,79 @@ model TaskEvent {
   detail      String?
   createdAt   DateTime @default(now()) @map("created_at")
 
+  task Task @relation(fields: [taskId], references: [id])
+
   @@index([taskId, createdAt], map: "task_events_task_id_created_at_idx")
   @@map("task_events")
+}
+
+model FriendRemark {
+  id           String   @id @default(cuid())
+  ownerUserId  String   @map("owner_user_id")
+  friendUserId String   @map("friend_user_id")
+  remark       String
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([ownerUserId, friendUserId], map: "friend_remarks_owner_user_id_friend_user_id_key")
+  @@map("friend_remarks")
+}
+
+model Notification {
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  type         String
+  title        String
+  body         String?
+  resourceType String?   @map("resource_type")
+  resourceId   String?   @map("resource_id")
+  readAt       DateTime? @map("read_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, readAt, createdAt], map: "notifications_user_id_read_at_created_at_idx")
+  @@map("notifications")
+}
+
+model Attachment {
+  id             String   @id @default(cuid())
+  uploaderUserId String   @map("uploader_user_id")
+  messageId      String?  @map("message_id")
+  message        Message? @relation(fields: [messageId], references: [id])
+  fileName       String   @map("file_name")
+  mimeType       String   @map("mime_type")
+  sizeBytes      Int      @map("size_bytes")
+  storageKey     String   @unique(map: "attachments_storage_key_key") @map("storage_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([uploaderUserId], map: "attachments_uploader_user_id_idx")
+  @@index([messageId], map: "attachments_message_id_idx")
+  @@map("attachments")
+}
+
+model AttachmentUpload {
+  id             String    @id @default(cuid())
+  uploaderUserId String    @map("uploader_user_id")
+  fileName       String    @map("file_name")
+  mimeType       String    @map("mime_type")
+  sizeBytes      Int       @map("size_bytes")
+  chunkSize      Int       @map("chunk_size")
+  chunkCount     Int       @map("chunk_count")
+  attachmentId   String?   @map("attachment_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  expiresAt      DateTime  @map("expires_at")
+  completedAt    DateTime? @map("completed_at")
+
+  @@index([uploaderUserId], map: "attachment_uploads_uploader_user_id_idx")
+  @@map("attachment_uploads")
+}
+
+model NotificationPreference {
+  userId        String   @id @map("user_id")
+  socialEnabled Boolean  @default(true) @map("social_enabled")
+  tasksEnabled  Boolean  @default(true) @map("tasks_enabled")
+  mutedTypes    String   @default("[]") @map("muted_types")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("notification_preferences")
 }
 
 model AuditEvent {
@@ -291,4 +546,59 @@ model AuditEvent {
 
   @@index([createdAt], map: "audit_events_created_at_idx")
   @@map("audit_events")
+}
+
+/** 后台导出任务：个人数据导出与管理员审计导出；大结果写入私有存储，完成后可限时下载。 */
+model ExportJob {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  user        User      @relation(fields: [userId], references: [id])
+  kind        String
+  status      String    @default("queued")
+  paramsJson  String    @default("{}") @map("params_json")
+  fileName    String?   @map("file_name")
+  mimeType    String?   @map("mime_type")
+  sizeBytes   Int?      @map("size_bytes")
+  storageKey  String?   @map("storage_key")
+  rowCount    Int?      @map("row_count")
+  errorCode   String?   @map("error_code")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  startedAt   DateTime? @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  expiresAt   DateTime? @map("expires_at")
+
+  @@index([userId, createdAt], map: "export_jobs_user_id_created_at_idx")
+  @@map("export_jobs")
+}
+
+/** 用户级通知 Webhook 配置；签名密钥加密保存（AES-256-GCM），接口不回显明文。 */
+model NotificationWebhook {
+  userId       String   @id @map("user_id")
+  url          String
+  secretCipher String   @map("secret_cipher")
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("notification_webhooks")
+}
+
+/** 通知 Webhook 投递记录与重试状态（仅保存状态码与错误摘要，不保存正文副本）。 */
+model NotificationDelivery {
+  id             String    @id @default(cuid())
+  notificationId String    @map("notification_id")
+  userId         String    @map("user_id")
+  url            String
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  lastStatusCode Int?      @map("last_status_code")
+  lastError      String?   @map("last_error")
+  nextAttemptAt  DateTime? @map("next_attempt_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deliveredAt    DateTime? @map("delivered_at")
+
+  @@index([status, nextAttemptAt], map: "notification_deliveries_status_next_attempt_at_idx")
+  @@index([userId, createdAt], map: "notification_deliveries_user_id_created_at_idx")
+  @@map("notification_deliveries")
 }

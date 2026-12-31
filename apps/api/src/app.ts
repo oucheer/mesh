@@ -7,8 +7,17 @@ import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerDeviceRoutes } from "./routes/devices.js";
 import { registerAgentRoutes } from "./routes/agents.js";
 import { registerRealtimeRoutes } from "./routes/realtime.js";
+import { registerTaskRoutes } from "./routes/tasks.js";
+import { registerNotificationRoutes } from "./routes/notifications.js";
+import { registerMessageRoutes } from "./routes/messages.js";
+import { registerAttachmentRoutes } from "./routes/attachments.js";
+import { registerAuditRoutes } from "./routes/audit.js";
+import { registerOAuthRoutes } from "./routes/oauth.js";
+import { registerExportRoutes } from "./routes/export.js";
+import { registerAdminRoutes } from "./routes/admin.js";
 import { loadAuthUser } from "./auth/session.js";
 import { db } from "./db.js";
+import { storageHealth } from "./services/storage.js";
 
 export async function buildApp() {
   const app = Fastify({
@@ -35,7 +44,7 @@ export async function buildApp() {
   });
 
   app.addHook("onRequest", async (request) => {
-    if (request.routeOptions.url?.startsWith("/v1/") && request.routeOptions.url !== "/v1/health") {
+    if (request.routeOptions.url?.startsWith("/v1/") && !request.routeOptions.url?.startsWith("/v1/health")) {
       try {
         request.authUser = await loadAuthUser(request);
       } catch {
@@ -46,11 +55,37 @@ export async function buildApp() {
 
   app.get("/v1/health", async () => ({ ok: true }));
 
+  /** 就绪检查：数据库可查询且存储驱动可用；失败返回 503，供部署探针使用。 */
+  app.get("/v1/health/ready", async (_request, reply) => {
+    let database = false;
+    try {
+      await db.$queryRaw`SELECT 1`;
+      database = true;
+    } catch {
+      database = false;
+    }
+    const storage = await storageHealth();
+    const ok = database && storage.ok;
+    if (!ok) reply.code(503);
+    return {
+      ok,
+      checks: { database, storage: storage.ok, storageDriver: storage.driver },
+    };
+  });
+
   registerAuthRoutes(app);
   registerFriendRoutes(app);
   registerConversationRoutes(app);
   registerDeviceRoutes(app);
   registerAgentRoutes(app);
+  registerTaskRoutes(app);
+  registerNotificationRoutes(app);
+  registerMessageRoutes(app);
+  registerAttachmentRoutes(app);
+  registerAuditRoutes(app);
+  registerOAuthRoutes(app);
+  registerExportRoutes(app);
+  registerAdminRoutes(app);
   registerRealtimeRoutes(app);
 
   app.addHook("onClose", async () => {

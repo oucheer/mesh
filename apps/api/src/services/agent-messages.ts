@@ -21,6 +21,7 @@ type CreatedMessage = {
   conversationId: string;
   sequence: number;
   senderUserId: string;
+  sender?: { handle: string; nickname: string } | null;
   recipientUserId: string | null;
   targetAgentId: string | null;
   targetAgent: { displayName: string } | null;
@@ -37,6 +38,8 @@ function toMessageDTO(message: CreatedMessage): MessageDTO {
     conversationId: message.conversationId,
     sequence: message.sequence,
     senderUserId: message.senderUserId,
+    senderHandle: message.sender?.handle ?? null,
+    senderNickname: message.sender?.nickname ?? null,
     recipientUserId: message.recipientUserId,
     targetAgentId: message.targetAgentId,
     targetAgentName: message.targetAgent?.displayName ?? null,
@@ -46,6 +49,35 @@ function toMessageDTO(message: CreatedMessage): MessageDTO {
     correlationId: message.correlationId,
     createdAt: message.createdAt.toISOString(),
   };
+}
+
+async function listConversationMemberIds(conversationId: string): Promise<string[]> {
+  const members = await db.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+  return members.map((member) => member.userId);
+}
+
+/** 会话内广播：私聊覆盖双方，群聊覆盖当前全部成员（含 Agent 所有者）。 */
+async function broadcastMessageState(
+  message: { id: string; conversationId: string; senderUserId: string; recipientUserId: string | null },
+  deliveryState: MessageDTO["deliveryState"],
+): Promise<void> {
+  const memberIds = await listConversationMemberIds(message.conversationId);
+  const targets = new Set<string>([
+    message.senderUserId,
+    ...(message.recipientUserId ? [message.recipientUserId] : []),
+    ...memberIds,
+  ]);
+  for (const userId of targets) {
+    emitToUser(userId, {
+      kind: "message.state",
+      messageId: message.id,
+      conversationId: message.conversationId,
+      deliveryState,
+    });
+  }
 }
 
 export async function createAgentReply(
@@ -86,7 +118,10 @@ export async function createAgentReply(
         deliveryState: "accepted",
         correlationId: originalMessage.id,
       },
-      include: { targetAgent: { select: { displayName: true } } },
+      include: {
+        sender: { select: { handle: true, nickname: true } },
+        targetAgent: { select: { displayName: true } },
+      },
     });
     await tx.conversation.update({
       where: { id: originalMessage.conversationId },
@@ -95,13 +130,14 @@ export async function createAgentReply(
     return created;
   });
   const dto = toMessageDTO(reply);
-  emitToUser(originalMessage.senderUserId, {
-    kind: "conversation.message",
-    conversationId: originalMessage.conversationId,
-    message: dto,
-  });
-  if (originalMessage.recipientUserId) {
-    emitToUser(originalMessage.recipientUserId, {
+  const memberIds = await listConversationMemberIds(originalMessage.conversationId);
+  const targets = new Set<string>([
+    originalMessage.senderUserId,
+    ...(originalMessage.recipientUserId ? [originalMessage.recipientUserId] : []),
+    ...memberIds,
+  ]);
+  for (const userId of targets) {
+    emitToUser(userId, {
       kind: "conversation.message",
       conversationId: originalMessage.conversationId,
       message: dto,
@@ -125,20 +161,7 @@ export async function deliverMessageToAgent(messageId: string): Promise<void> {
       where: { id: message.id },
       data: { deliveryState: "processing" },
     });
-    emitToUser(message.senderUserId, {
-      kind: "message.state",
-      messageId: message.id,
-      conversationId: message.conversationId,
-      deliveryState: "processing",
-    });
-    if (message.recipientUserId) {
-      emitToUser(message.recipientUserId, {
-        kind: "message.state",
-        messageId: message.id,
-        conversationId: message.conversationId,
-        deliveryState: "processing",
-      });
-    }
+    await broadcastMessageState(message, "processing");
     await createAgentReply(message, agent, `Echo: ${message.body}`);
     return;
   }
@@ -150,20 +173,7 @@ export async function deliverMessageToAgent(messageId: string): Promise<void> {
         where: { id: message.id },
         data: { deliveryState: "queued" },
       });
-      emitToUser(message.senderUserId, {
-        kind: "message.state",
-        messageId: message.id,
-        conversationId: message.conversationId,
-        deliveryState: "queued",
-      });
-      if (message.recipientUserId) {
-        emitToUser(message.recipientUserId, {
-          kind: "message.state",
-          messageId: message.id,
-          conversationId: message.conversationId,
-          deliveryState: "queued",
-        });
-      }
+      await broadcastMessageState(message, "queued");
     }
     return;
   }
@@ -173,6 +183,7 @@ export async function deliverMessageToAgent(messageId: string): Promise<void> {
       where: { id: message.id },
       data: { deliveryState: "queued" },
     });
+    await broadcastMessageState(message, "queued");
   }
   socket.send(JSON.stringify({
     kind: "deliver",

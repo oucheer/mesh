@@ -32,6 +32,7 @@ export async function createTestApp(): Promise<{
   database.close();
 
   process.env.DATABASE_URL = databaseUrl;
+  process.env.MESH_STORAGE_DIR = path.join(workDir, "storage");
   const { buildApp } = await import("../../src/app.js");
   const app = await buildApp();
   const { db } = await import("../../src/db.js");

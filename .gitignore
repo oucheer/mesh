@@ -7,3 +7,7 @@ dist/
 *.log
 *.db
 *.sqlite
+apps/api/storage/
+
+# WorkBuddy 工作区数据（本地日志/临时文件），不入版本控制
+.workbuddy/

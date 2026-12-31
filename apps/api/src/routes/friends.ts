@@ -6,6 +6,9 @@ import { requireAuth } from "../auth/session.js";
 import { recordAudit } from "../services/audit.js";
 import { consume } from "../services/rate-limit.js";
 import { emitToUser, isUserOnline } from "../services/realtime.js";
+import { createNotification } from "../services/notifications.js";
+import { cancelActiveTasksByAgent } from "../services/tasks.js";
+import { evaluateFriendRequestPolicy, isPresenceVisibleTo } from "../services/privacy.js";
 
 type PresenceVisibility = "everyone" | "friends" | "nobody";
 
@@ -19,11 +22,12 @@ type UserRow = {
   profileVisibility: string;
 };
 
-export function toProfile(user: UserRow, viewerId: string) {
+export function toProfile(user: UserRow, viewerId: string, options: { isFriend?: boolean } = {}) {
   const presenceVisibility = user.presenceVisibility as PresenceVisibility;
-  const showPresence =
-    presenceVisibility === "everyone" ||
-    (presenceVisibility === "friends" && viewerId !== user.id);
+  const showPresence = isPresenceVisibleTo(presenceVisibility, {
+    isSelf: viewerId === user.id,
+    isFriend: options.isFriend ?? false,
+  });
   return {
     id: user.id,
     handle: user.handle,
@@ -33,6 +37,12 @@ export function toProfile(user: UserRow, viewerId: string) {
     presenceVisibility,
     online: showPresence ? isUserOnline(user.id) : undefined,
   };
+}
+
+/** 根据查看者与目标用户的真实好友关系解析在线状态可见性；非好友不会通过 friends 范围看到在线状态。 */
+export async function toProfileForViewer(user: UserRow, viewerId: string) {
+  const isFriend = viewerId === user.id ? true : await areFriends(viewerId, user.id);
+  return toProfile(user, viewerId, { isFriend });
 }
 
 function sortedPair(a: string, b: string): [string, string] {
@@ -115,7 +125,7 @@ export function registerFriendRoutes(app: FastifyInstance): void {
     }
     const blocked = await hasBlockBetween(viewer.id, user.id);
     if (blocked) throw notFound();
-    return toProfile(user, viewer.id);
+    return toProfileForViewer(user, viewer.id);
   });
 
   app.post("/v1/friend-requests", async (request, reply) => {
@@ -170,6 +180,23 @@ export function registerFriendRoutes(app: FastifyInstance): void {
       const conversationId = await findConversationBetween(sender.id, receiver.id);
       return { status: "accepted", conversationId, requestId: reversePending.id };
     }
+    const policy = await evaluateFriendRequestPolicy(receiver, sender.id);
+    if (!policy.allowed) {
+      await recordAudit(db, {
+        actorUserId: sender.id,
+        subjectUserId: receiver.id,
+        action: "friend.request",
+        decision: "deny",
+        detail: `policy:${policy.reason}`,
+      });
+      throw new AppError(
+        403,
+        ERROR_CODES.FRIEND_REQUEST_NOT_ALLOWED,
+        policy.reason === "nobody"
+          ? "对方已关闭好友申请"
+          : "对方仅接受与共同好友相关的用户发送好友申请",
+      );
+    }
     const friendRequest = await db.friendRequest.create({
       data: {
         senderId: sender.id,
@@ -195,6 +222,15 @@ export function registerFriendRoutes(app: FastifyInstance): void {
         status: "pending",
         createdAt: friendRequest.createdAt.toISOString(),
       },
+    });
+    const senderProfile = await db.user.findUniqueOrThrow({ where: { id: sender.id } });
+    await createNotification({
+      userId: receiver.id,
+      type: "friend_request",
+      title: "新的好友申请",
+      body: `${senderProfile.nickname}（${senderProfile.handle}）请求添加你为好友`,
+      resourceType: "friend_request",
+      resourceId: friendRequest.id,
     });
     reply.code(201);
     return { status: "pending", requestId: friendRequest.id };
@@ -251,6 +287,15 @@ export function registerFriendRoutes(app: FastifyInstance): void {
         resourceId: friendRequest.id,
       });
       emitToUser(friendRequest.senderId, { kind: "friend.updated" });
+      const receiverProfile = await db.user.findUniqueOrThrow({ where: { id: receiver.id } });
+      await createNotification({
+        userId: friendRequest.senderId,
+        type: "friend_rejected",
+        title: "好友申请未通过",
+        body: `${receiverProfile.nickname} 拒绝了你的好友申请`,
+        resourceType: "friend_request",
+        resourceId: friendRequest.id,
+      });
       return { status: "rejected" };
     }
     const conversationId = await acceptRequest(friendRequest.id, receiver.id);
@@ -282,23 +327,59 @@ export function registerFriendRoutes(app: FastifyInstance): void {
       include: { userA: true, userB: true },
       orderBy: { createdAt: "desc" },
     });
-    const friends = friendships.map(async (f) => {
-      const friend = f.userAId === viewer.id ? f.userB : f.userA;
-      const conversationId = await findConversationBetween(viewer.id, friend.id);
-      return { user: toProfile(friend, viewer.id), conversationId };
+    const remarks = await db.friendRemark.findMany({
+      where: { ownerUserId: viewer.id },
+      select: { friendUserId: true, remark: true },
     });
+    const remarkMap = new Map(remarks.map((item) => [item.friendUserId, item.remark]));
     return Promise.all(
       friendships.map(async (f) => {
         const friend = f.userAId === viewer.id ? f.userB : f.userA;
         const conversationId = await findConversationBetween(viewer.id, friend.id);
-        const profile = toProfile(friend, viewer.id);
+        const profile = toProfile(friend, viewer.id, { isFriend: true });
         return {
           user: profile,
+          remark: remarkMap.get(friend.id) ?? null,
           presence: profile.online === true ? "online" : "offline",
           conversationId,
         };
       }),
     );
+  });
+
+  app.put("/v1/friends/:userId/remark", async (request) => {
+    const viewer = requireAuth(request);
+    const params = request.params as { userId?: string };
+    const body = request.body as { remark?: string };
+    const remark = (body.remark ?? "").trim();
+    if (remark.length > 40) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, "好友备注不能超过 40 个字符");
+    }
+    if (!(await areFriends(viewer.id, params.userId ?? ""))) {
+      throw new AppError(404, ERROR_CODES.USER_NOT_FOUND, "好友关系不存在");
+    }
+    if (!remark) {
+      await db.friendRemark.deleteMany({
+        where: { ownerUserId: viewer.id, friendUserId: params.userId ?? "" },
+      });
+    } else {
+      await db.friendRemark.upsert({
+        where: {
+          ownerUserId_friendUserId: { ownerUserId: viewer.id, friendUserId: params.userId ?? "" },
+        },
+        create: { ownerUserId: viewer.id, friendUserId: params.userId ?? "", remark },
+        update: { remark },
+      });
+    }
+    await recordAudit(db, {
+      actorUserId: viewer.id,
+      subjectUserId: params.userId ?? null,
+      action: "friend.remark.update",
+      resourceType: "friend_remark",
+      resourceId: params.userId,
+    });
+    emitToUser(viewer.id, { kind: "friend.updated" });
+    return { ok: true, remark: remark || null };
   });
 
   app.delete("/v1/friends/:userId", async (request) => {
@@ -311,6 +392,16 @@ export function registerFriendRoutes(app: FastifyInstance): void {
     if (!friendship) {
       throw new AppError(404, ERROR_CODES.USER_NOT_FOUND, "好友关系不存在");
     }
+    const affectedPermissions = await db.agentPermission.findMany({
+      where: {
+        revokedAt: null,
+        OR: [
+          { agent: { userId: viewer.id }, granteeUserId: params.userId },
+          { agent: { userId: params.userId }, granteeUserId: viewer.id },
+        ],
+      },
+      select: { agentId: true, granteeUserId: true },
+    });
     await db.$transaction([
       db.friendship.delete({ where: { id: friendship.id } }),
       db.agentPermission.updateMany({
@@ -332,6 +423,12 @@ export function registerFriendRoutes(app: FastifyInstance): void {
     });
     emitToUser(params.userId, { kind: "friend.updated" });
     emitToUser(viewer.id, { kind: "friend.updated" });
+    for (const permission of affectedPermissions) {
+      await cancelActiveTasksByAgent(permission.agentId, "friend_removed", {
+        granteeUserId: permission.granteeUserId,
+        actorUserId: viewer.id,
+      });
+    }
     return { ok: true };
   });
 
@@ -346,6 +443,16 @@ export function registerFriendRoutes(app: FastifyInstance): void {
       throw new AppError(404, ERROR_CODES.USER_NOT_FOUND, "用户不存在");
     }
     const [userAId, userBId] = sortedPair(viewer.id, params.userId);
+    const affectedPermissions = await db.agentPermission.findMany({
+      where: {
+        revokedAt: null,
+        OR: [
+          { agent: { userId: viewer.id }, granteeUserId: params.userId },
+          { agent: { userId: params.userId }, granteeUserId: viewer.id },
+        ],
+      },
+      select: { agentId: true, granteeUserId: true },
+    });
     await db.$transaction(async (tx) => {
       await tx.block.upsert({
         where: { blockerId_blockedId: { blockerId: viewer.id, blockedId: params.userId } },
@@ -380,6 +487,12 @@ export function registerFriendRoutes(app: FastifyInstance): void {
       decision: "allow",
     });
     emitToUser(params.userId, { kind: "friend.updated" });
+    for (const permission of affectedPermissions) {
+      await cancelActiveTasksByAgent(permission.agentId, "user_blocked", {
+        granteeUserId: permission.granteeUserId,
+        actorUserId: viewer.id,
+      });
+    }
     return { ok: true };
   });
 
@@ -419,5 +532,13 @@ async function acceptRequest(requestId: string, receiverId: string): Promise<str
   });
   emitToUser(friendRequest.senderId, { kind: "friend.updated" });
   emitToUser(friendRequest.receiverId, { kind: "friend.updated" });
+  await createNotification({
+    userId: friendRequest.senderId,
+    type: "friend_accepted",
+    title: "好友申请已通过",
+    body: `${friendRequest.receiver.nickname} 已接受你的好友申请，现在可以开始聊天。`,
+    resourceType: "conversation",
+    resourceId: conversationId,
+  });
   return conversationId;
 }

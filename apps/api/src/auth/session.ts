@@ -33,3 +33,16 @@ export function requireAuth(request: FastifyRequest): AuthUser {
   }
   return request.authUser;
 }
+
+/** 管理员权限校验：每次按数据库实时角色判定，不信任客户端声明。 */
+export async function requireAdmin(request: FastifyRequest): Promise<AuthUser> {
+  const auth = requireAuth(request);
+  const user = await db.user.findUnique({
+    where: { id: auth.id },
+    select: { role: true, status: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt || user.status !== "active" || user.role !== "admin") {
+    throw new AppError(403, "PERMISSION_DENIED", "需要管理员权限");
+  }
+  return auth;
+}

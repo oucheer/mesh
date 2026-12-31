@@ -1,4 +1,4 @@
-import type { ClientEvent } from "@mesh/contracts";
+import type { ClientEvent, GatewayOutboundEvent } from "@mesh/contracts";
 import type { WebSocket } from "ws";
 
 /**
@@ -23,6 +23,19 @@ export function removeUserSocket(userId: string, socket: WebSocket): void {
 
 export function isUserOnline(userId: string): boolean {
   return (userSockets.get(userId)?.size ?? 0) > 0;
+}
+
+export function closeUserSockets(userId: string, code = 1008, reason = "session revoked"): void {
+  const sockets = userSockets.get(userId);
+  if (!sockets) return;
+  for (const socket of sockets) {
+    try {
+      socket.close(code, reason);
+    } catch {
+      // 连接可能已关闭。
+    }
+  }
+  userSockets.delete(userId);
 }
 
 export function emitToUser(userId: string, event: ClientEvent): void {
@@ -53,4 +66,16 @@ export function getDeviceSocket(deviceId: string): WebSocket | undefined {
   const socket = deviceSockets.get(deviceId);
   if (socket && socket.readyState === 1) return socket;
   return undefined;
+}
+
+/** 向已连接的 Gateway 发送服务端事件；设备不在线或发送失败时返回 false。 */
+export function sendToDevice(deviceId: string, event: GatewayOutboundEvent): boolean {
+  const socket = getDeviceSocket(deviceId);
+  if (!socket) return false;
+  try {
+    socket.send(JSON.stringify(event));
+    return true;
+  } catch {
+    return false;
+  }
 }

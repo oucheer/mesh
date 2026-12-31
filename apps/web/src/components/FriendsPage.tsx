@@ -84,6 +84,18 @@ export function FriendsPage({ onOpenConversation, incoming }: Props) {
     }
   }
 
+  async function editRemark(userId: string, current: string | null | undefined) {
+    const value = window.prompt("设置好友备注（留空清除）", current ?? "");
+    if (value === null) return;
+    setError(null);
+    try {
+      await api(`/friends/${userId}/remark`, { method: "PUT", body: JSON.stringify({ remark: value }) });
+      await load();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "备注保存失败");
+    }
+  }
+
   async function removeFriend(userId: string) {
     if (!window.confirm("删除好友会同时撤销对方对你的 Agent 访问，确定继续？")) return;
     try {
@@ -164,13 +176,14 @@ export function FriendsPage({ onOpenConversation, incoming }: Props) {
           <div key={friend.user.id} className="result-row">
             <span className="avatar">{friend.user.nickname.slice(0, 1)}</span>
             <div>
-              <strong>{friend.user.nickname} <StatusDot online={friend.presence === "online"} /></strong>
-              <small>{friend.user.handle}</small>
+              <strong>{friend.remark ? `${friend.remark}（${friend.user.nickname}）` : friend.user.nickname} <StatusDot online={friend.presence === "online"} /></strong>
+              <small>{friend.user.handle}{friend.user.bio ? ` · ${friend.user.bio}` : ""}</small>
             </div>
             <div className="actions">
               {friend.conversationId ? (
                 <button className="primary" type="button" onClick={() => onOpenConversation(friend.conversationId!)}>聊天</button>
               ) : null}
+              <button className="ghost" type="button" onClick={() => void editRemark(friend.user.id, friend.remark)}>备注</button>
               <button className="danger" type="button" onClick={() => void removeFriend(friend.user.id)}><Trash2 size={16} /> 删除</button>
               <button className="ghost" type="button" onClick={() => void block(friend.user.id)}>拉黑</button>
             </div>
